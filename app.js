@@ -40,7 +40,7 @@ function fmtQ(q){q=+q;return '<span class="'+(q<0?'bad':'okc')+'">'+(q<0?'−':'
 function btns(){return isSeparador()?BTN.slice(0,4):BTN}
 function tabs(){if(isEntregador())return['aguardando'];if(isFilial())return['andamento','solicitacoes','finalizado'];if(isSeparador())return['separacao','conferido','nf','aguardando'];var t=['solicitacoes','separacao','conferido','nf','aguardando','conferencia'];if(isAdmin())t.push('correcao');t.push('finalizado');if(isAdmin())t.push('relatorio');return t}
 function list(st){return Object.values(orders).filter(function(o){return naAba(o,st)&&(filtro==='todas'||o.filial===filtro)}).sort(function(a,b){return ((urgente(b)?1:0)-(urgente(a)?1:0))||(st==='andamento'?(PRIO[a.status]-PRIO[b.status]):0)||((b.atualizado||0)-(a.atualizado||0))})}
-function count(st){if(st==='solicitacoes')return Object.values(solic).filter(function(x){return x.status==='aberta'}).length;return Object.values(orders).filter(function(o){return naAba(o,st)}).length}
+function count(st){if(st==='solicitacoes')return Object.values(solic).filter(function(x){return x.status==='aberta'&&(isFilial()?x.origem==='admin':x.origem!=='admin')}).length;return Object.values(orders).filter(function(o){return naAba(o,st)}).length}
 
 /* ============ GRAVAR NO BANCO ============ */
 function save(id,patch){
@@ -118,16 +118,20 @@ function card(o){
 
 /* ============ SOLICITAÇÕES ============ */
 function salvaSol(id,patch){var s=Object.assign({},solic[id],patch);solic[id]=s;render();var d=Object.assign({},s);delete d.id;setDoc(doc(fdb,'solicitacoes',id),d).catch(function(){toast('Sem permissão para salvar a solicitação')})}
+function solLabel(s){var st=SOL_ST[s.status]||[s.status,'#6b7280'];if(s.origem==='admin')st=s.status==='aberta'?['Aguardando a loja','#9333ea']:s.status==='atendida'?['Atendida','#16a34a']:['Não atendida','#dc2626'];return st}
+function solBanner(){var n=count('solicitacoes');return isFilial()&&n?'<div class="card" style="border-left:5px solid #9333ea"><b>📥 '+n+(n>1?' solicitações da administração aguardam':' solicitação da administração aguarda')+' a sua resposta</b><div style="margin-top:8px"><button class="fin" data-a="tab" data-v="solicitacoes">Ver solicitações</button></div></div>':''}
 function solCard(s){
-  var st=SOL_ST[s.status]||[s.status,'#6b7280'],ad=isAdmin();
-  var h='<div class="card" data-sid="'+esc(s.id)+'" style="border-left:5px solid '+st[1]+'"><div class="top"><div><span class="num">Solicitação</span>'+(ad?'<span class="tag">'+esc(s.filial)+'</span>':'')+'<div class="mut">Enviada '+fmt(s.criadoEm)+(s.criadoPor?' por '+esc(s.criadoPor):'')+'</div></div><span class="pill" style="background:'+st[1]+'">'+esc(st[0])+'</span></div>';
+  var adm=s.origem==='admin',st=solLabel(s),ad=isAdmin(),fi=isFilial();
+  var h='<div class="card" data-sid="'+esc(s.id)+'" style="border-left:5px solid '+st[1]+'"><div class="top"><div><span class="num">'+(adm?'Solicitação da administração':'Solicitação')+'</span>'+(ad?'<span class="tag">'+(adm?'Para: ':'')+esc(s.filial)+'</span>':'')+(adm&&ad&&s.grupoTotal>1?'<span class="tag">grupo de '+s.grupoTotal+' lojas</span>':'')+'<div class="mut">Enviada '+fmt(s.criadoEm)+(s.criadoPor?' por '+esc(s.criadoPor):'')+'</div></div><span class="pill" style="background:'+st[1]+'">'+esc(st[0])+'</span></div>';
   h+='<div style="white-space:pre-wrap;margin:6px 0">'+esc(s.texto)+'</div>';
   if(s.resposta)h+='<div class="mut" style="margin-top:6px">💬 Resposta: <b>'+esc(s.resposta)+'</b></div>';
-  if(s.respondidoEm)h+='<div class="mut">'+(s.status==='negada'?'Negada':'Atendida')+' em '+fmt(s.respondidoEm)+(s.respondidoPor?' por '+esc(s.respondidoPor):'')+'</div>';
+  if(s.respondidoEm)h+='<div class="mut">'+(s.status==='negada'?(adm?'Não atendida':'Negada'):'Atendida')+' em '+fmt(s.respondidoEm)+(s.respondidoPor?' por '+esc(s.respondidoPor):'')+'</div>';
+  if(adm&&ad&&s.grupoId){var g=Object.values(solic).filter(function(x){return x.grupoId===s.grupoId});h+='<div class="mut">👥 '+g.filter(function(x){return x.status!=='aberta'}).length+' de '+(s.grupoTotal||g.length)+' lojas já responderam</div>'}
   if(s.pedidoNumero)h+='<div class="okc" style="margin-top:6px;font-weight:600">🚨 Enviada para a separação como pedido urgente nº '+esc(s.pedidoNumero)+'</div>';
+  if(adm&&fi&&s.status==='aberta')h+='<label>Resposta (opcional)</label><textarea class="sresp" rows="2" maxlength="300" placeholder="Escreva um retorno para a administração"></textarea><div class="row" style="margin-top:10px"><button class="fin" data-a="sol-loja-ok">✅ Atendida</button><button class="danger" data-a="sol-loja-nao">❌ Não posso atender</button></div>';
   if(ad){
-    if(s.status==='aberta')h+='<label>Resposta (opcional)</label><textarea class="sresp" rows="2" maxlength="300" placeholder="Escreva um retorno para a loja"></textarea><div class="row" style="margin-top:10px"><button class="fin" data-a="sol-atendida">✅ Atendida</button><button class="danger" data-a="sol-negada">❌ Negada</button></div>';
-    else if(s.status==='atendida'&&!s.pedidoId){
+    if(!adm&&s.status==='aberta')h+='<label>Resposta (opcional)</label><textarea class="sresp" rows="2" maxlength="300" placeholder="Escreva um retorno para a loja"></textarea><div class="row" style="margin-top:10px"><button class="fin" data-a="sol-atendida">✅ Atendida</button><button class="danger" data-a="sol-negada">❌ Negada</button></div>';
+    else if(!adm&&s.status==='atendida'&&!s.pedidoId){
       if(solSep===s.id)h+='<div style="max-width:260px"><label>Nº do pedido</label><input class="snum" inputmode="numeric" placeholder="Ex.: 12345">'+nameSel('ssep',SEPS,'Separador:')+'</div><div class="row" style="margin-top:10px"><button class="fin" data-a="sol-sep-ok">🚨 Enviar para separação (urgente)</button><button data-a="sol-sep-cancel">Cancelar</button></div>';
       else h+='<div style="margin-top:10px"><button class="fin" data-a="sol-sep">🚚 Enviar para separação (urgente)</button></div>';
     }
@@ -136,12 +140,17 @@ function solCard(s){
   return h+'</div>';
 }
 function solicitacoesHtml(){
-  var l=Object.values(solic).sort(function(a,b){return (b.criadoEm||0)-(a.criadoEm||0)});
+  var l=Object.values(solic).sort(function(a,b){return (b.criadoEm||0)-(a.criadoEm||0)}),h='';
+  var lab='display:flex;gap:6px;align-items:center;margin:4px 14px 4px 0';
   if(isAdmin()){
-    var ab=l.filter(function(x){return x.status==='aberta'}),re=l.filter(function(x){return x.status!=='aberta'});
-    return '<div class="sec">🔔 Abertas ('+ab.length+')</div>'+(ab.length?ab.map(solCard).join(''):'<div class="card">🎉 Nenhuma solicitação aberta.</div>')+(re.length?'<div class="sec">Respondidas ('+re.length+')</div>'+re.map(solCard).join(''):'');
+    var env=l.filter(function(x){return x.origem==='admin'}),rec=l.filter(function(x){return x.origem!=='admin'}),ab=rec.filter(function(x){return x.status==='aberta'}),re=rec.filter(function(x){return x.status!=='aberta'});
+    h+='<div class="card"><b>📤 Nova solicitação para as lojas</b><label>O que você precisa das lojas?</label><textarea class="atx" rows="3" maxlength="500" placeholder="Descreva a solicitação"></textarea><label>Enviar para:</label><div class="row"><label style="'+lab+'"><input type="checkbox" class="afiltodas" style="width:auto"> <b>Todas as lojas</b></label>'+FILIAIS.map(function(x){return '<label style="'+lab+'"><input type="checkbox" class="afil" value="'+esc(x)+'" style="width:auto"> '+esc(x)+'</label>'}).join('')+'</div><div style="margin-top:10px"><button class="fin" data-a="sol-admin-enviar">Enviar solicitação</button></div></div>';
+    return h+'<div class="sec">🔔 Pedidos das lojas — abertos ('+ab.length+')</div>'+(ab.length?ab.map(solCard).join(''):'<div class="card">🎉 Nenhuma solicitação aberta das lojas.</div>')+(re.length?'<div class="sec">Respondidos ('+re.length+')</div>'+re.map(solCard).join(''):'')+(env.length?'<div class="sec">📤 Enviadas às lojas ('+env.length+')</div>'+env.map(solCard).join(''):'');
   }
-  return '<div class="card"><b>📨 Nova solicitação</b><label>O que você precisa?</label><textarea class="stx" rows="3" maxlength="500" placeholder="Descreva a sua solicitação"></textarea><div style="margin-top:10px"><button class="fin" data-a="sol-enviar">Enviar solicitação</button></div></div>'+(l.length?'<div class="sec">Suas solicitações</div>'+l.map(solCard).join(''):'<div class="empty">Você ainda não fez nenhuma solicitação.</div>');
+  var rc=l.filter(function(x){return x.origem==='admin'}),mi=l.filter(function(x){return x.origem!=='admin'});
+  if(rc.length)h+='<div class="sec">📥 Recebidas da administração ('+rc.filter(function(x){return x.status==='aberta'}).length+' aguardando resposta)</div>'+rc.map(solCard).join('');
+  h+='<div class="card"><b>📨 Nova solicitação para a administração</b><label>O que você precisa?</label><textarea class="stx" rows="3" maxlength="500" placeholder="Descreva a sua solicitação"></textarea><div style="margin-top:10px"><button class="fin" data-a="sol-enviar">Enviar solicitação</button></div></div>';
+  return h+(mi.length?'<div class="sec">Suas solicitações</div>'+mi.map(solCard).join(''):(rc.length?'':'<div class="empty">Você ainda não fez nenhuma solicitação.</div>'));
 }
 
 /* ============ RELATÓRIO E PDF ============ */
@@ -215,7 +224,7 @@ function render(){atualizaSaudacao();
   if(tab!=='novo'&&tl.indexOf(tab)<0)tab=tl[0];
   var nav=(isFilial()||isEntregador())?'':'<button data-a="tab" data-v="novo" class="'+(tab==='novo'?'on':'')+'">+ Novo pedido</button>';
   tl.forEach(function(k){var cr=COR[k],on=tab===k&&!busca,late=Object.values(orders).filter(function(o){return naAba(o,k)&&atraso(o)===2}).length,acn=isFilial()&&k==='andamento'?Object.values(orders).filter(minhaAcao).length:0,urg=Object.values(orders).filter(function(o){return naAba(o,k)&&o.urgente&&o.status!=='finalizado'}).length;
-    nav+='<button data-a="tab" data-v="'+k+'" class="'+(on?'on':'')+'"'+(on&&cr?' style="background:'+cr+';border-color:'+cr+';color:#fff"':'')+'>'+(k==='relatorio'?'Relatório':'<i class="dot" style="background:'+cr+'"></i>'+(ST[k]||NOMES[k])+'<span class="badge'+(late?' late':'')+(urg?' urgB':'')+(k==='solicitacoes'&&isAdmin()&&count(k)?' acaoB':'')+'">'+count(k)+'</span>'+(acn?'<span class="badge acaoB">'+acn+' p/ você</span>':''))+'</button>'});
+    nav+='<button data-a="tab" data-v="'+k+'" class="'+(on?'on':'')+'"'+(on&&cr?' style="background:'+cr+';border-color:'+cr+';color:#fff"':'')+'>'+(k==='relatorio'?'Relatório':'<i class="dot" style="background:'+cr+'"></i>'+(ST[k]||NOMES[k])+'<span class="badge'+(late?' late':'')+(urg?' urgB':'')+(k==='solicitacoes'&&(isAdmin()||isFilial())&&count(k)?' acaoB':'')+'">'+count(k)+'</span>'+(acn?'<span class="badge acaoB">'+acn+' p/ você</span>':''))+'</button>'});
   document.getElementById('nav').innerHTML=nav;
   var m=document.getElementById('main');
   if(busca){var qq=busca.toLowerCase(),rs=Object.values(orders).filter(function(o){return (String(o.numero)+' '+String(o.nfNumero||'')).toLowerCase().indexOf(qq)>=0}).sort(function(a,b){return (b.atualizado||0)-(a.atualizado||0)});m.innerHTML='<div class="mut" style="margin-bottom:8px">Resultados da busca em todas as etapas: '+rs.length+'</div>'+(rs.length?rs.map(card).join(''):'<div class="empty">Nenhum pedido encontrado.</div>');return}
@@ -234,12 +243,12 @@ function render(){atualizaSaudacao();
   var f=!seeAll()?'':'<div class="filter row"><span class="mut">Filial:</span>'+['todas'].concat(FILIAIS).map(function(x){return '<button data-a="filtro" data-v="'+esc(x)+'" class="'+(filtro===x?'on':'')+'">'+(x==='todas'?'Todas':esc(x))+'</button>'}).join('')+'</div>';
   var l=list(tab),rs0='';
   if(tab==='andamento'&&l.length)rs0='<div class="row" style="margin-bottom:10px">'+['conferencia','aguardando','nf','conferido','separacao'].map(function(k){var n=l.filter(function(o){return o.status===k}).length;return n?'<span class="chip"><i class="dot" style="background:'+COR[k]+'"></i>'+ST[k]+': <b>'+n+'</b></span>':''}).join('')+'</div>';
-  if(tab==='andamento'&&isFilial()){var ac=l.filter(minhaAcao),ou=l.filter(function(o){return !minhaAcao(o)});m.innerHTML=rs0+(ac.length?'<div class="sec">🔔 Precisam da sua ação ('+ac.length+')</div>'+ac.map(card).join(''):'<div class="card">🎉 Nada pendente com você agora.</div>')+(ou.length?'<div class="sec">⏳ Acompanhando (a Setta está cuidando)</div>'+ou.map(card).join(''):'');return}
+  if(tab==='andamento'&&isFilial()){var ac=l.filter(minhaAcao),ou=l.filter(function(o){return !minhaAcao(o)});m.innerHTML=solBanner()+rs0+(ac.length?'<div class="sec">🔔 Precisam da sua ação ('+ac.length+')</div>'+ac.map(card).join(''):'<div class="card">🎉 Nada pendente com você agora.</div>')+(ou.length?'<div class="sec">⏳ Acompanhando (a Setta está cuidando)</div>'+ou.map(card).join(''):'');return}
   m.innerHTML=f+rs0+(l.length?l.map(card).join(''):'<div class="empty">'+(tab==='andamento'?'Nenhum pedido em andamento.':'Nenhum pedido nesta aba.')+'</div>');
 }
 
 /* ============ CLIQUES E TECLAS ============ */
-document.addEventListener('change',function(e){var s=e.target;if(s.classList&&s.classList.contains('mes')){mesSel=s.value;render();return}if(s.matches&&s.matches('select[data-out]')){var n=s.nextElementSibling;if(n)n.style.display=s.value==='__outro'?'block':'none'}});
+document.addEventListener('change',function(e){var s=e.target;if(s.classList&&s.classList.contains('afiltodas')){var cc=s.closest('.card');cc.querySelectorAll('input.afil').forEach(function(x){x.checked=s.checked});return}if(s.classList&&s.classList.contains('mes')){mesSel=s.value;render();return}if(s.matches&&s.matches('select[data-out]')){var n=s.nextElementSibling;if(n)n.style.display=s.value==='__outro'?'block':'none'}});
 document.addEventListener('click',function(e){
   var b=e.target.closest('[data-a]');if(!b)return;
   var a=b.dataset.a,v=b.dataset.v,c=b.closest('.card'),id=c&&c.dataset.id,o=id&&orders[id];
@@ -257,6 +266,24 @@ document.addEventListener('click',function(e){
     recentes.unshift({numero:n,filial:draft.filial,etapa:ST[dest]});recentes=recentes.slice(0,5);
     save('p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),ord);
     toast('Pedido '+n+' cadastrado em '+ST[dest]);
+  }
+  else if(a==='sol-admin-enviar'){
+    var tx3=c.querySelector('.atx').value.trim(),fs=[].slice.call(c.querySelectorAll('input.afil')).filter(function(x){return x.checked}).map(function(x){return x.value});
+    if(!tx3){toast('Escreva a solicitação');return}
+    if(!fs.length){toast('Escolha ao menos uma loja');return}
+    var gid=fs.length>1?'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,6):null,t0=Date.now();
+    fs.forEach(function(fl,i){
+      var id3='s'+t0.toString(36)+i+Math.random().toString(36).slice(2,5),d3={filial:fl,texto:tx3,status:'aberta',criadoEm:t0,criadoPor:me.user,origem:'admin'};
+      if(gid){d3.grupoId=gid;d3.grupoTotal=fs.length}
+      solic[id3]=Object.assign({id:id3},d3);
+      setDoc(doc(fdb,'solicitacoes',id3),d3).catch(function(){toast('Não foi possível enviar para '+fl)});
+    });
+    render();toast('📤 Solicitação enviada para '+fs.length+(fs.length>1?' lojas':' loja'));
+  }
+  else if(a==='sol-loja-ok'||a==='sol-loja-nao'){
+    var s3=solic[c.dataset.sid];if(!s3)return;
+    salvaSol(s3.id,{status:a==='sol-loja-ok'?'atendida':'negada',resposta:c.querySelector('.sresp').value.trim(),respondidoEm:Date.now(),respondidoPor:me.user});
+    toast(a==='sol-loja-ok'?'✅ Resposta enviada: atendida':'Resposta enviada: não pode atender');
   }
   else if(a==='sol-enviar'){
     var tx=c.querySelector('.stx').value.trim();if(!tx){toast('Escreva a sua solicitação');return}
