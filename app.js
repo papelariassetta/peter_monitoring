@@ -18,6 +18,8 @@ NOMES.solicitacoes=NOMES.solicitacoes||'Solicitações';COR.solicitacoes=COR.sol
 var orders={},tab='novo',filtro='todas',pending=false,mesSel=null,confirmDel=null,editing=null,sinal='+',tipo='NF',draft={num:'',filial:FILIAIS[0],st:'separacao',sep:'',sepo:'',obs:'',foco:false};
 var busca='',recentes=[];
 var solic={},solSep=null,solDel=null;
+var obsEdit=null,obsDraft='';
+function quem(){return me.filial||SAUDACAO[me.user]||me.user}
 var PRIO={conferencia:0,aguardando:1,nf:2,conferido:3,separacao:4,correcao:5};
 
 /* ============ TEMPOS E AVISOS ============ */
@@ -52,6 +54,11 @@ function removeOrder(id){
   delete orders[id];confirmDel=null;render();
   deleteDoc(doc(fdb,'pedidos_setta',id)).catch(function(){toast('Sem permissão para excluir')});
 }
+function salvaObs(id,texto){
+  var p={observacao:texto,observacaoPor:texto?quem():'',observacaoEm:texto?Date.now():0};
+  orders[id]=Object.assign({},orders[id],p);render();
+  setDoc(doc(fdb,'pedidos_setta',id),p,{merge:true}).catch(function(){toast('Sem permissão para salvar a observação')});
+}
 
 /* ============ PEÇAS DE FORMULÁRIO ============ */
 function nameSel(cls,list,label){return '<label>'+label+'</label><select class="'+cls+'" data-out="1"><option value="">Selecione…</option>'+list.map(function(n){return '<option>'+n+'</option>'}).join('')+'<option value="__outro">Outro</option></select><input class="'+cls+'o" placeholder="Nome" style="display:none;margin-top:6px">'}
@@ -83,7 +90,7 @@ function confEntrega(o){
 }
 function actions(o){
   var s=o.status,ad=isAdmin(),sp=isSeparador(),fi=isFilial();
-  if(s==='separacao'&&(ad||sp))return '<button class="fin" data-a="finsep">Finalizada a separação</button>';
+  if(s==='separacao'&&(ad||sp))return (o.separador?'':nameSel('fsep',SEPS,'Separador:'))+'<div style="margin-top:12px"><button class="fin" data-a="finsep">Finalizada a separação</button></div>';
   if(s==='conferido'&&(ad||sp))return '<div style="max-width:160px"><label>Volumes</label><input class="vol" type="number" min="1" value="'+esc(o.volumes||'')+'"></div>'+nameSel('cf',EQUIPE,'Conferido por:')+nameSel('em',EQUIPE,'Embalado por:')+'<div style="margin-top:12px"><button class="fin" data-a="finconf">Finalizada a conferência</button></div>';
   if(s==='nf'&&ad)return '<div style="max-width:220px"><label>Número da NF</label><input class="nfn" inputmode="numeric" value="'+esc(o.nfNumero||'')+'"><label>NF emitida por:</label><select class="nfp" data-out="1">'+EMISSORES_NF.map(function(n){return '<option'+(n===(o.nfPor||EMISSORES_NF[0])?' selected':'')+'>'+n+'</option>'}).join('')+'<option value="__outro">Outro</option></select><input class="nfpo" placeholder="Nome" style="display:none;margin-top:6px"></div><div style="margin-top:12px"><button class="fin" data-a="finnf">NF emitida</button></div>';
   if(s==='aguardando'&&(ad||fi))return '<div style="margin-top:4px"><button class="fin big" data-a="entregue">✅ Recebi o pedido</button></div>';
@@ -102,13 +109,18 @@ function editForm(o){
   h+=itensHtml(o,true)+'<label>Observação da correção</label><textarea class="e_obs" rows="3">'+esc(o.obs||'')+'</textarea><label>Observação do pedido</label><textarea class="e_observacao" rows="3" maxlength="300">'+esc(o.observacao||'')+'</textarea>';
   return h+'<div class="row" style="margin-top:12px"><button class="fin" data-a="esalvar">Salvar alterações</button><button data-a="ecancelar">Cancelar</button></div>';
 }
+function obsHtml(o){
+  if(obsEdit===o.id)return '<div style="margin:8px 0"><label>📝 Observação do pedido</label><textarea class="obsn" rows="3" maxlength="300" placeholder="Escreva uma observação sobre este pedido">'+esc(obsDraft)+'</textarea><div class="row" style="margin-top:8px"><button class="fin" data-a="obs-salvar">Salvar observação</button><button data-a="obs-cancelar">Cancelar</button></div></div>';
+  var t=o.observacao?'<div style="margin:6px 0;padding:8px 10px;border-left:3px solid #d97706;background:color-mix(in srgb,#d97706 10%,var(--card));border-radius:8px"><b>📝 Observação:</b> '+esc(o.observacao)+(o.observacaoPor?'<div class="mut">'+esc(o.observacaoPor)+(o.observacaoEm?' · '+fmt(o.observacaoEm):'')+'</div>':'')+'</div>':'';
+  return t+'<div style="margin:4px 0"><button data-a="obs-editar">'+(o.observacao?'✏️ Editar observação':'📝 Adicionar observação')+'</button></div>';
+}
 function card(o){
   var ed=isAdmin()&&editing===o.id;
   var cor=COR[o.status]||'var(--bd)',at=atraso(o);
   var h='<div class="card'+(minhaAcao(o)?' acao':'')+(urgente(o)?' urg':'')+'" data-id="'+esc(o.id)+'" style="--wc:'+cor+';border-left:5px solid '+cor+'">'+avisoUrg(o)+aviso(o)+'<div class="top"><div><span class="num">Pedido '+esc(o.numero)+'</span><span class="tag">'+esc(o.filial)+'</span><div class="mut">'+(o.status==='finalizado'?'✔ Finalizado '+fmt(o.finalizadoEm)+(dur(o)?' · ⏱ Tempo total: <b>'+dur(o)+'</b>':''):'Atualizado '+fmt(o.atualizado)+(at?' · <span style="color:var('+(at===2?'--bad':'--warn')+');font-weight:600">⏱ '+idade(o)+' nesta etapa</span>':' · '+idade(o)))+'</div></div><span class="pill" style="background:'+cor+'">'+esc(ST[o.status]||o.status)+'</span></div>'+progresso(o);
   if(ed)return h+editForm(o)+'</div>';
   h+=infoLine(o);
-  if(o.observacao)h+='<div style="margin:6px 0;padding:8px 10px;border-left:3px solid #d97706;background:color-mix(in srgb,#d97706 10%,var(--card));border-radius:8px"><b>📝 Observação:</b> '+esc(o.observacao)+'</div>';
+  h+=obsHtml(o);
   if(o.solicitacaoTexto)h+='<div style="margin:6px 0"><span class="mut">📨 Solicitação:</span> '+esc(o.solicitacaoTexto)+'</div>';
   if(o.status==='finalizado'||o.status==='correcao'){h+=(o.correcao?'<div class="bad">Houve correção:</div>':'<div class="mut">Sem correções.</div>')+itensHtml(o,false)+(o.obs?'<div style="margin:6px 0"><span class="mut">Observação da correção:</span> '+esc(o.obs)+'</div>':'')}
   var a=actions(o);
@@ -221,9 +233,9 @@ function atualizaSaudacao(){
 setInterval(atualizaSaudacao,60000);
 function render(){atualizaSaudacao();
   var tl=tabs();
-  if(tab==='novo'&&(isFilial()||isEntregador()))tab=tl[0];
+  if(tab==='novo'&&isEntregador())tab=tl[0];
   if(tab!=='novo'&&tl.indexOf(tab)<0)tab=tl[0];
-  var nav=(isFilial()||isEntregador())?'':'<button data-a="tab" data-v="novo" class="'+(tab==='novo'?'on':'')+'">+ Novo pedido</button>';
+  var nav=(isEntregador()?'':'<button data-a="tab" data-v="novo" class="'+(tab==='novo'?'on':'')+'">+ Novo pedido</button>';
   tl.forEach(function(k){var cr=COR[k],on=tab===k&&!busca,late=Object.values(orders).filter(function(o){return naAba(o,k)&&atraso(o)===2}).length,acn=isFilial()&&k==='andamento'?Object.values(orders).filter(minhaAcao).length:0,urg=Object.values(orders).filter(function(o){return naAba(o,k)&&o.urgente&&o.status!=='finalizado'}).length;
     nav+='<button data-a="tab" data-v="'+k+'" class="'+(on?'on':'')+'"'+(on&&cr?' style="background:'+cr+';border-color:'+cr+';color:#fff"':'')+'>'+(k==='relatorio'?'Relatório':'<i class="dot" style="background:'+cr+'"></i>'+(ST[k]||NOMES[k])+'<span class="badge'+(late?' late':'')+(urg?' urgB':'')+(k==='solicitacoes'&&(isAdmin()||isFilial())&&count(k)?' acaoB':'')+'">'+count(k)+'</span>'+(acn?'<span class="badge acaoB">'+acn+' p/ você</span>':''))+'</button>'});
   document.getElementById('nav').innerHTML=nav;
@@ -233,7 +245,8 @@ function render(){atualizaSaudacao();
     var fo=FILIAIS.map(function(x){return '<button data-a="dfilial" data-v="'+esc(x)+'" class="'+(draft.filial===x?'on':'')+'">'+esc(x)+'</button>'}).join('');
     if(!seeAll())fo='<span class="chip">'+esc(me.filial)+'</span>';
     var so=btns().map(function(b){return '<button data-a="dst" data-v="'+b[0]+'" class="'+(draft.st===b[0]?'on':'')+'">'+b[1]+'</button>'}).join('');
-    m.innerHTML='<div class="card"><label>Número do pedido</label><input id="num" inputmode="numeric" value="'+esc(draft.num)+'" placeholder="Ex.: 12345"><label>Filial</label><div class="row">'+fo+'</div><label>Status do pedido</label><div class="row">'+so+'</div>'+(draft.st==='separacao'?nameSel('nsep',SEPS,'Separador:'):'')+'<label>Observação (opcional)</label><textarea class="nobs" rows="2" maxlength="300" placeholder="Ex.: entregar até as 15h">'+esc(draft.obs)+'</textarea><div style="margin-top:14px"><button class="fin" data-a="add">Processar pedido</button></div></div>'+(recentes.length?'<div class="card"><div class="mut" style="margin-bottom:4px">Últimos cadastrados</div>'+recentes.map(function(r){return '<div class="item"><span><b>'+esc(r.numero)+'</b> · '+esc(r.filial)+'</span><span class="mut">'+esc(r.etapa)+'</span></div>'}).join('')+'</div>':'');
+     var blocoSt=isFilial()?'':'<label>Status do pedido</label><div class="row">'+so+'</div>'+(draft.st==='separacao'?nameSel('nsep',SEPS,'Separador:'):'');
+    m.innerHTML='<div class="card"><label>Número do pedido</label><input id="num" inputmode="numeric" value="'+esc(draft.num)+'" placeholder="Ex.: 12345"><label>Filial</label><div class="row">'+fo+'</div>'+blocoSt+'<label>Observação (opcional)</label><textarea class="nobs" rows="2" maxlength="300" placeholder="Ex.: entregar até as 15h">'+esc(draft.obs)+'</textarea><div style="margin-top:14px"><button class="fin" data-a="add">Processar pedido</button></div></div>'+(recentes.length?'<div class="card"><div class="mut" style="margin-bottom:4px">Últimos cadastrados</div>'+recentes.map(function(r){return '<div class="item"><span><b>'+esc(r.numero)+'</b> · '+esc(r.filial)+'</span><span class="mut">'+esc(r.etapa)+'</span></div>'}).join('')+'</div>':'');
     var s=m.querySelector('.nsep');
     if(s&&draft.sep){s.value=draft.sep;if(s.value==='__outro'){var oo=m.querySelector('.nsepo');oo.style.display='block';oo.value=draft.sepo}}
     if(draft.foco){draft.foco=false;var ni=m.querySelector('#num');if(ni)ni.focus()}
@@ -261,9 +274,9 @@ document.addEventListener('click',function(e){
     saveDraft(c);var n=draft.num.trim();
     if(!n){toast('Informe o número do pedido');return}
     if(Object.values(orders).some(function(x){return x.numero===n&&x.filial===draft.filial})){toast('Este pedido já existe nesta filial');return}
-    var dest=draft.st,ord={numero:n,filial:draft.filial,status:dest,correcao:false,itens:[],criado:Date.now()};
-    if(dest==='separacao'){var sp=nameVal(c,'nsep');if(!sp){toast('Informe o separador');return}ord.separador=sp}
-    if(draft.obs.trim())ord.observacao=draft.obs.trim();
+    var dest=isFilial()?'separacao':draft.st,fl=isFilial()?me.filial:draft.filial,ord={numero:n,filial:fl,status:dest,correcao:false,itens:[],criado:Date.now()};
+    if(dest==='separacao'&&!isFilial()){var sp=nameVal(c,'nsep');if(!sp){toast('Informe o separador');return}ord.separador=sp}
+    if(draft.obs.trim()){ord.observacao=draft.obs.trim();ord.observacaoPor=quem();ord.observacaoEm=Date.now()}
     draft.num='';draft.obs='';draft.foco=true;
     recentes.unshift({numero:n,filial:draft.filial,etapa:ST[dest]});recentes=recentes.slice(0,5);
     save('p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),ord);
@@ -315,7 +328,7 @@ document.addEventListener('click',function(e){
   else if(a==='sol-del'){solDel=c.dataset.sid;render()}
   else if(a==='sol-del-nao'){solDel=null;render()}
   else if(a==='sol-del-sim'){var sd=c.dataset.sid;delete solic[sd];solDel=null;render();deleteDoc(doc(fdb,'solicitacoes',sd)).catch(function(){toast('Sem permissão para excluir')});toast('Solicitação excluída')}
-  else if(a==='finsep'&&o){save(id,{status:'conferido'});toast('Enviado para Aguardando Conferência')}
+  else if(a==='finsep'&&o){var sp0=o.separador||nameVal(c,'fsep');if(!sp0){toast('Informe o separador');return}save(id,{separador:sp0,status:'conferido'});toast('Enviado para Aguardando Conferência')}
   else if(a==='finconf'&&o){
     var vol=c.querySelector('.vol').value.trim(),cf=nameVal(c,'cf'),em=nameVal(c,'em');
     if(!vol||+vol<1){toast('Informe a quantidade de volumes');return}
@@ -357,12 +370,16 @@ document.addEventListener('click',function(e){
   else if(a==='excluir'&&o){confirmDel=id;render()}
   else if(a==='excluir-nao'){confirmDel=null;render()}
   else if(a==='excluir-sim'&&o){removeOrder(id);toast('Pedido excluído')}
+  else if(a==='obs-editar'&&o){obsEdit=id;obsDraft=o.observacao||'';render();var ta=document.querySelector('.obsn');if(ta)ta.focus()}
+  else if(a==='obs-cancelar'){obsEdit=null;obsDraft='';render()}
+  else if(a==='obs-salvar'&&o){var obsTx=c.querySelector('.obsn').value.trim();obsEdit=null;obsDraft='';salvaObs(id,obsTx);toast('Observação salva')}
 });
 document.addEventListener('focusout',function(){setTimeout(function(){if(pending&&!document.activeElement.matches('input,select,textarea')){pending=false;render()}},50)});
 document.getElementById('busca').addEventListener('input',function(e){busca=e.target.value.trim();render()});
 document.getElementById('menuBtn').addEventListener('click',function(){document.body.classList.toggle('menu')});
 document.getElementById('scrim').addEventListener('click',function(){document.body.classList.remove('menu')});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='num'){var bt=document.querySelector('[data-a="add"]');if(bt)bt.click()}});
+document.addEventListener('input',function(e){if(e.target.classList&&e.target.classList.contains('obsn'))obsDraft=e.target.value});
 
 /* ============ LOGIN E LEITURA DO BANCO ============ */
 var app=initializeApp(firebaseConfig),auth=getAuth(app),fdb=getFirestore(app);
